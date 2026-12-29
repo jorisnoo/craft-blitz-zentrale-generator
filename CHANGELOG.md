@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.5] - 2026-12-29
+
+### Fixed
+
+- Origin warming keeps a valid Blitz generator token through the last page of each request, including requests for a single page. Craft deletes a token on its final use, before Blitz reads it, and caps tokens at 255 uses. Each group of up to 250 URLs now has its own one-hour token with one spare use.
+
 ## [1.0.4] - 2026-11-19
 
 ### Fixed
