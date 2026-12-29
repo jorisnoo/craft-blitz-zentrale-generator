@@ -47,7 +47,7 @@ To override defaults, use `cacheGeneratorSettings` in `config/blitz.php`:
 
 Queued generation submits up to `min(500, driverJobBatchSize)` URLs per request (Blitz defaults to 100 per job). Inline generation can submit up to 500 at a time. The console count means **accepted for warming**, not finished. Only `202 Accepted` counts; transport errors, invalid settings, and other status codes fail the job.
 
-- **Origin:** requests go directly to the origin with a Blitz generator token so failed pages can be invalidated. Each batch’s token expires after one hour and allows at most one use per submitted URL in total. Keep Zentrale’s queue latency below one hour and configure Zentrale and origin logging to redact Craft’s token query parameter. These URLs are credentials, not ordinary access-log data.
+- **Origin:** Zentrale requests pages directly from the origin with a Blitz generator token. Within each request, groups of up to 250 URLs share a token that expires after one hour. Each token allows one use per URL plus one extra use for the group. This keeps the token available when Blitz checks the last page and stays within Craft’s 255-use limit. Retries can consume the extra use. Keep Zentrale’s queue latency below one hour and configure Zentrale and origin logging to redact Craft’s token query parameter. Treat these URLs as credentials.
 - **Edge:** Zentrale requests public URLs through the pull zone, without generator tokens. This warms the CDN; it does not force Blitz to regenerate an already cached origin page.
 - **Both:** origin and edge are submitted separately. Origin acceptance precedes edge submission, but Zentrale runs them asynchronously; completion order is not guaranteed.
 
