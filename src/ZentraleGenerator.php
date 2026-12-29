@@ -16,6 +16,7 @@ use putyourlightson\blitz\models\SiteUriModel;
 class ZentraleGenerator extends BaseCacheGenerator
 {
     public const URL_BATCH_SIZE = 500;
+    private const URLS_PER_TOKEN = 250;
     private const WARMING_MODES = ['origin', 'edge', 'both'];
 
     public ?string $apiUrl = null;
@@ -80,12 +81,7 @@ class ZentraleGenerator extends BaseCacheGenerator
             // PSR-7 escapes invalid path/query bytes without double-encoding existing escapes.
             $plain = array_map(static fn(string $url): Uri => Uri::withoutQueryValue(new Uri($url), $tokenParam), $batch);
             if ($this->warmingMode !== 'edge') {
-                $token = Craft::$app->getTokens()->createToken(self::GENERATE_ACTION_ROUTE, count($plain), new DateTime('+1 hour'));
-                if ($token === false) {
-                    throw new RuntimeException('Unable to create a Blitz generator token.');
-                }
-                $origin = array_map(static fn(Uri $uri): string => (string)Uri::withQueryValue($uri, $tokenParam, $token), $plain);
-                $this->sendWarmRequest($origin, 'origin');
+                $this->sendWarmRequest($this->originUrls($plain, $tokenParam), 'origin');
             }
             if ($this->warmingMode !== 'origin') {
                 $this->sendWarmRequest(array_map('strval', $plain), 'edge');
@@ -154,6 +150,27 @@ class ZentraleGenerator extends BaseCacheGenerator
             [['apiUrl', 'apiKey'], 'required', 'isEmpty' => static fn(?string $value): bool => !App::parseEnv($value)],
             [['warmingMode'], 'in', 'range' => self::WARMING_MODES, 'strict' => true, 'skipOnEmpty' => false],
         ];
+    }
+
+    /**
+     * @param Uri[] $uris
+     * @return string[]
+     */
+    private function originUrls(array $uris, string $tokenParam): array
+    {
+        $urls = [];
+        // Craft caps tokens at 255 uses and deletes them on the last use, before Blitz checks the route.
+        foreach (array_chunk($uris, self::URLS_PER_TOKEN) as $group) {
+            $token = Craft::$app->getTokens()->createToken(self::GENERATE_ACTION_ROUTE, count($group) + 1, new DateTime('+1 hour'));
+            if ($token === false) {
+                throw new RuntimeException('Unable to create a Blitz generator token.');
+            }
+            foreach ($group as $uri) {
+                $urls[] = (string)Uri::withQueryValue($uri, $tokenParam, $token);
+            }
+        }
+
+        return $urls;
     }
 
     /**

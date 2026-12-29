@@ -74,7 +74,7 @@ it('warms only the selected targets with separate URL identities', function (str
     $this->generator->warmingMode = $mode;
     $start = time();
     $this->tokens->expects($mode === 'edge' ? $this->never() : $this->once())->method('createToken')
-        ->with(ZentraleGenerator::GENERATE_ACTION_ROUTE, 1, $this->callback(
+        ->with(ZentraleGenerator::GENERATE_ACTION_ROUTE, 2, $this->callback(
             static fn(DateTime $expires): bool => $expires->getTimestamp() >= $start + 3600 && $expires->getTimestamp() <= time() + 3600
         ))->willReturn('fixture-token');
     foreach ($expected as $_) {
@@ -101,6 +101,52 @@ it('warms only the selected targets with separate URL identities', function (str
     ['edge', ['edge']],
     ['both', ['origin', 'edge']],
 ]);
+
+it('keeps each token valid through its last page without splitting Zentrale requests', function (int $count, array $limits): void {
+    $this->generator->warmingMode = 'both';
+    $issued = [];
+    $this->tokens->method('createToken')->willReturnCallback(function ($route, int $limit) use (&$issued): string {
+        $issued[] = $limit;
+        return 'token-' . count($issued);
+    });
+    $pages = range(1, $count);
+    $batches = array_chunk($pages, 500);
+    foreach ($batches as $_) {
+        $this->handler->append(new Response(202), new Response(202));
+    }
+
+    $this->generator->generateUrisWithProgress(array_map(static fn(int $i) => siteUri("page-$i"), $pages));
+
+    expect($issued)->toBe($limits)
+        ->and($this->generator->generated)->toBe($count)
+        ->and($this->history)->toHaveCount(count($batches) * 2);
+    foreach ($batches as $index => $batch) {
+        $origin = $edge = [];
+        foreach ($batch as $i) {
+            $url = "https://example.com/page-$i";
+            $edge[] = $url;
+            $origin[] = $url . '?warmToken=token-' . (intdiv($i - 1, 250) + 1);
+        }
+        $requests = array_slice($this->history, $index * 2, 2);
+        expect(json_decode((string)$requests[0]['request']->getBody(), true))->toBe(['urls' => $origin, 'mode' => 'origin'])
+            ->and(json_decode((string)$requests[1]['request']->getBody(), true))->toBe(['urls' => $edge, 'mode' => 'edge']);
+    }
+})->with([
+    [250, [251]],
+    [251, [251, 2]],
+    [256, [251, 7]],
+    [501, [251, 251, 2]],
+]);
+
+it('submits nothing if a later token in the same batch cannot be created', function (): void {
+    $this->generator->warmingMode = 'both';
+    $this->tokens->expects($this->exactly(2))->method('createToken')->willReturn('first-token', false);
+    $pages = array_map(static fn(int $i) => siteUri("page-$i"), range(1, 251));
+
+    expect(fn() => $this->generator->generateUrisWithProgress($pages))->toThrow(RuntimeException::class, 'Unable to create')
+        ->and($this->history)->toBeEmpty()
+        ->and($this->generator->generated)->toBe(0);
+});
 
 it('encodes unsafe path bytes once and evicts unsendable site URIs', function (): void {
     $storage = $this->createMock(DummyStorage::class);
